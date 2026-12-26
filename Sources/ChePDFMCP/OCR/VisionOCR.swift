@@ -9,7 +9,7 @@ struct VisionOCR {
 
     // MARK: - OCR Text Result
 
-    struct TextBlock {
+    struct TextBlock: Sendable {
         let text: String
         let bounds: CGRect
         let confidence: Float
@@ -17,7 +17,7 @@ struct VisionOCR {
 
     // MARK: - Perform OCR on a PDF Page
 
-    static func performOCR(
+    nonisolated(nonsending) static func performOCR(
         on page: PDFPage,
         languages: [String] = ["en-US"],
         recognitionLevel: VNRequestTextRecognitionLevel = .accurate
@@ -28,7 +28,7 @@ struct VisionOCR {
 
     // MARK: - Perform OCR with Layout Information
 
-    static func performOCRWithLayout(
+    nonisolated(nonsending) static func performOCRWithLayout(
         on page: PDFPage,
         languages: [String] = ["en-US"],
         recognitionLevel: VNRequestTextRecognitionLevel = .accurate

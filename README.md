@@ -16,8 +16,8 @@ A Swift-native MCP (Model Context Protocol) server for PDF document manipulation
 
 ### Prerequisites
 
-- macOS 13.0+ (Ventura or later)
-- Swift 5.9+
+- macOS 15 (Sequoia) or later. 0.2.0 is the last version for macOS 13 and 14.
+- Swift 6.2.3+
 
 ### Build from Source
 
@@ -238,7 +238,7 @@ Encrypt ~/Documents/sensitive.pdf with password "secret123"
 
 ### Dependencies
 
-- [MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk) (v0.10.0+)
+- [MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk) 1.x
 
 ## Comparison with Other Solutions
 

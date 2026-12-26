@@ -1,5 +1,5 @@
 import Foundation
-import MCP
+import CheMCPKit
 import PDFKit
 import Vision
 import AppKit
@@ -13,21 +13,20 @@ actor PDFMCPServer {
     static let serverVersion = "0.2.0"
 
     private let server: Server
-    private let transport: StdioTransport
     private var openDocuments: [String: PDFDocument] = [:]
 
     init() {
         self.server = Server(
             name: "che-pdf-mcp",
-            version: Self.serverVersion
+            version: Self.serverVersion,
+            capabilities: .init(tools: .init())
         )
-        self.transport = StdioTransport()
     }
 
-    func run() async throws {
+    /// Serves standard input and output until the input ends, and then ends the process.
+    func run() async -> Never {
         await registerToolHandlers()
-        try await server.start(transport: transport)
-        await server.waitUntilCompleted()
+        await StdioServer.run(server)
     }
 
     // MARK: - Tool Registration
@@ -35,13 +34,13 @@ actor PDFMCPServer {
     private func registerToolHandlers() async {
         let tools = allTools
 
-        await server.withMethodHandler(ListTools.self) { [tools] _ in
+        await server.setHandler(for: ListTools.self) { [tools] _, _ in
             ListTools.Result(tools: tools)
         }
 
-        await server.withMethodHandler(CallTool.self) { [weak self] params in
+        await server.setHandler(for: CallTool.self) { [weak self] params, _ in
             guard let self = self else {
-                return CallTool.Result(content: [.text(text: "Server unavailable", annotations: nil, _meta: nil)], isError: true)
+                return CallTool.Result(content: [.text("Server unavailable")], isError: true)
             }
             return try await self.handleToolCall(params)
         }
@@ -643,10 +642,10 @@ actor PDFMCPServer {
 
             // Other tools return plain text
             let result = try await executeToolTask(name: name, args: args)
-            return CallTool.Result(content: [.text(text: result, annotations: nil, _meta: nil)])
+            return CallTool.Result(content: [.text(result)])
         } catch {
             return CallTool.Result(
-                content: [.text(text: "Error: \(error.localizedDescription)", annotations: nil, _meta: nil)],
+                content: [.text("Error: \(error.localizedDescription)")],
                 isError: true
             )
         }
@@ -1115,7 +1114,7 @@ actor PDFMCPServer {
 
     /// Render a specific region of a PDF page to Base64-encoded PNG
     /// Adds fixed padding around the region to ensure content isn't clipped
-    private func renderRegionToBase64(page: PDFPage, region: CGRect, dpi: Int = 150) throws -> String {
+    private func renderRegionToPNG(page: PDFPage, region: CGRect, dpi: Int = 150) throws -> Data {
         let scale = CGFloat(dpi) / 72.0
 
         // Add fixed padding around the detected region
@@ -1168,13 +1167,13 @@ actor PDFMCPServer {
             throw PDFError.renderFailed
         }
 
-        return pngData.base64EncodedString()
+        return pngData
     }
 
     /// Render entire page to Base64-encoded PNG (fallback)
     private func renderPageToBase64(page: PDFPage, dpi: Int = 150) throws -> String {
         let bounds = page.bounds(for: .mediaBox)
-        return try renderRegionToBase64(page: page, region: bounds, dpi: dpi)
+        return try renderRegionToPNG(page: page, region: bounds, dpi: dpi).base64EncodedString()
     }
 
     /// Extract text with mixed content (text + region images for garbled formulas)
@@ -1204,19 +1203,18 @@ actor PDFMCPServer {
 
                 if garbledRegions.isEmpty {
                     // No specific regions found, return plain text
-                    contents.append(.text(text: "--- Page \(i + 1) ---\n\(pageText)\n\n", annotations: nil, _meta: nil))
+                    contents.append(.text("--- Page \(i + 1) ---\n\(pageText)\n\n"))
                 } else {
                     // Return text + region images
-                    contents.append(.text(text: "--- Page \(i + 1) ---\n\(pageText)\n", annotations: nil, _meta: nil))
+                    contents.append(.text("--- Page \(i + 1) ---\n\(pageText)\n"))
 
                     for (j, region) in garbledRegions.enumerated() {
                         do {
-                            let imageData = try renderRegionToBase64(page: page, region: region.bounds, dpi: 150)
+                            let imageData = try renderRegionToPNG(page: page, region: region.bounds, dpi: 150)
                             contents.append(.image(
-                                data: imageData,
+                                imageData,
                                 mimeType: "image/png",
-                                annotations: nil,
-                                _meta: Metadata(additionalFields: [
+                                meta: Metadata(fields: [
                                     "page": .string("\(i + 1)"),
                                     "region": .string("\(j + 1)"),
                                     "width": .string("\(Int(region.bounds.width))"),
@@ -1232,12 +1230,12 @@ actor PDFMCPServer {
                 }
             } else {
                 // No garbled content, return plain text
-                contents.append(.text(text: "--- Page \(i + 1) ---\n\(pageText)\n\n", annotations: nil, _meta: nil))
+                contents.append(.text("--- Page \(i + 1) ---\n\(pageText)\n\n"))
             }
         }
 
         if contents.isEmpty {
-            return [.text(text: "No content found in the specified pages", annotations: nil, _meta: nil)]
+            return [.text("No content found in the specified pages")]
         }
 
         return contents
