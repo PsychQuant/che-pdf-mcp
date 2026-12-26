@@ -10,7 +10,7 @@ actor PDFMCPServer {
     /// Single source of truth for the server's self-reported version.
     /// MUST equal the release tag (scripts/release.sh pre-flight enforces
     /// this mechanically — PsychQuant/che-pdf-mcp#3). Bump when releasing.
-    static let serverVersion = "0.2.0"
+    static let serverVersion = "0.3.0"
 
     private let server: Server
     private var openDocuments: [String: PDFDocument] = [:]
