@@ -1,4 +1,4 @@
 import Foundation
 
 let server = PDFMCPServer()
-try await server.run()
+await server.run()

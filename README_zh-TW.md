@@ -16,8 +16,8 @@
 
 ### 系統需求
 
-- macOS 13.0+（Ventura 或更新版本）
-- Swift 5.9+
+- macOS 15（Sequoia）或更新版本。0.2.0 是最後一個支援 macOS 13 與 14 的版本。
+- Swift 6.2.3+
 
 ### 從原始碼編譯
 
@@ -238,7 +238,7 @@ curl -o .claude/skills/che-pdf-mcp/SKILL.md \
 
 ### 依賴
 
-- [MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk)（v0.10.0+）
+- [MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk) 1.x
 
 ## 與其他方案比較
 
