@@ -185,6 +185,8 @@ curl -o .claude/skills/che-pdf-mcp/SKILL.md \
 從 ~/Documents/document.pdf 抽取第 1,3,5-10 頁到 ~/Documents/selected.pdf
 ```
 
+頁碼從 1 開始。抽取、旋轉及加浮水印時，每一頁都依文件順序處理一次。只有旋轉及浮水印支援 `all`。分割時，`pdf_split` 的 `ranges:4-5,1-3` 會依指定順序產生兩份檔案。若任一範圍為空白、順序顛倒、格式錯誤或超出頁數，整個請求會在寫入前停止。
+
 ### OCR 掃描文件
 
 ```

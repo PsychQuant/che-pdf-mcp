@@ -18,6 +18,7 @@ let package = Package(
             dependencies: [
                 .product(name: "CheMCPKit", package: "che-mcp-kit-swift")
             ]
-        )
+        ),
+        .testTarget(name: "ChePDFMCPTests", dependencies: ["ChePDFMCP"])
     ]
 )

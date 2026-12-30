@@ -558,7 +558,7 @@ actor PDFMCPServer {
                         ]),
                         "rotation": .object([
                             "type": .string("integer"),
-                            "description": .string("Text rotation angle (default: 45)")
+                            "description": .string("Reserved for future use. Watermark text is horizontal.")
                         ]),
                         "font_size": .object([
                             "type": .string("integer"),
@@ -651,7 +651,7 @@ actor PDFMCPServer {
         }
     }
 
-    private func executeToolTask(name: String, args: [String: Value]) async throws -> String {
+    func executeToolTask(name: String, args: [String: Value]) async throws -> String {
         switch name {
         // A1. Document Access
         case "pdf_info":
@@ -739,10 +739,14 @@ actor PDFMCPServer {
         } else if T.self == Int.self {
             if case .int(let i) = value {
                 return i as! T
-            } else if case .double(let d) = value {
-                return Int(d) as! T
+            } else if case .double(let d) = value, let i = Int(exactly: d) {
+                return i as! T
             }
             throw PDFError.invalidParameter(key, "expected integer")
+        } else if T.self == Double.self {
+            if case .double(let d) = value, d.isFinite { return d as! T }
+            if case .int(let i) = value { return Double(i) as! T }
+            throw PDFError.invalidParameter(key, "expected a finite number")
         } else if T.self == Bool.self {
             guard case .bool(let b) = value else {
                 throw PDFError.invalidParameter(key, "expected boolean")
@@ -956,8 +960,8 @@ actor PDFMCPServer {
     private func pdfExtractText(args: [String: Value]) async throws -> String {
         let (doc, _) = try getDocumentOrOpen(args: args)
 
-        let startPage = (try? getOptionalParameter(args: args, key: "start_page", as: Int.self)) ?? 1
-        let endPage = (try? getOptionalParameter(args: args, key: "end_page", as: Int.self)) ?? doc.pageCount
+        let startPage = try getOptionalParameter(args: args, key: "start_page", as: Int.self) ?? 1
+        let endPage = try getOptionalParameter(args: args, key: "end_page", as: Int.self) ?? doc.pageCount
 
         guard startPage >= 1 && startPage <= doc.pageCount else {
             throw PDFError.invalidPageRange("start_page \(startPage) out of range (1-\(doc.pageCount))")
@@ -1180,8 +1184,8 @@ actor PDFMCPServer {
     private func pdfExtractTextWithContent(args: [String: Value]) async throws -> [Tool.Content] {
         let (doc, _) = try getDocumentOrOpen(args: args)
 
-        let startPage = (try? getOptionalParameter(args: args, key: "start_page", as: Int.self)) ?? 1
-        let endPage = (try? getOptionalParameter(args: args, key: "end_page", as: Int.self)) ?? doc.pageCount
+        let startPage = try getOptionalParameter(args: args, key: "start_page", as: Int.self) ?? 1
+        let endPage = try getOptionalParameter(args: args, key: "end_page", as: Int.self) ?? doc.pageCount
 
         guard startPage >= 1 && startPage <= doc.pageCount else {
             throw PDFError.invalidPageRange("start_page \(startPage) out of range (1-\(doc.pageCount))")
@@ -1361,38 +1365,13 @@ actor PDFMCPServer {
             throw PDFError.invalidPDF(path)
         }
 
-        // Parse page specification (e.g., "1,3,5-10")
-        var pageIndices: Set<Int> = []
-        let parts = pagesSpec.components(separatedBy: ",")
-        for part in parts {
-            let trimmed = part.trimmingCharacters(in: .whitespaces)
-            if trimmed.contains("-") {
-                let rangeParts = trimmed.components(separatedBy: "-")
-                if rangeParts.count == 2,
-                   let start = Int(rangeParts[0].trimmingCharacters(in: .whitespaces)),
-                   let end = Int(rangeParts[1].trimmingCharacters(in: .whitespaces)) {
-                    for i in start...end {
-                        if i >= 1 && i <= doc.pageCount {
-                            pageIndices.insert(i - 1)
-                        }
-                    }
-                }
-            } else if let pageNum = Int(trimmed) {
-                if pageNum >= 1 && pageNum <= doc.pageCount {
-                    pageIndices.insert(pageNum - 1)
-                }
-            }
-        }
-
-        guard !pageIndices.isEmpty else {
-            throw PDFError.invalidPageRange("No valid pages in specification '\(pagesSpec)'")
-        }
-
+        let pageIndices = try PageSelection.indices(pagesSpec, pageCount: doc.pageCount)
         let result = PDFDocument()
-        for index in pageIndices.sorted() {
-            if let page = doc.page(at: index) {
-                result.insert(page, at: result.pageCount)
+        for index in pageIndices {
+            guard let page = doc.page(at: index) else {
+                throw PDFError.readError("Failed to get page \(index + 1)")
             }
+            result.insert(page, at: result.pageCount)
         }
 
         let outputURL = URL(fileURLWithPath: expandPath(outputPath))
@@ -1424,8 +1403,8 @@ actor PDFMCPServer {
     private func pdfOcrText(args: [String: Value]) async throws -> String {
         let (doc, _) = try getDocumentOrOpen(args: args)
 
-        let startPage = (try? getOptionalParameter(args: args, key: "start_page", as: Int.self)) ?? 1
-        let endPage = (try? getOptionalParameter(args: args, key: "end_page", as: Int.self)) ?? doc.pageCount
+        let startPage = try getOptionalParameter(args: args, key: "start_page", as: Int.self) ?? 1
+        let endPage = try getOptionalParameter(args: args, key: "end_page", as: Int.self) ?? doc.pageCount
         let languages = (try? getOptionalParameter(args: args, key: "languages", as: [String].self)) ?? ["en-US"]
 
         guard startPage >= 1 && startPage <= doc.pageCount else {
@@ -1800,20 +1779,14 @@ actor PDFMCPServer {
             throw PDFError.invalidPDF(path)
         }
 
-        // Parse page specification
-        var pageIndices: Set<Int> = []
-        if pagesSpec.lowercased() == "all" {
-            pageIndices = Set(0..<doc.pageCount)
-        } else {
-            pageIndices = parsePageSpec(pagesSpec, maxPages: doc.pageCount)
-        }
+        let pageIndices = try PageSelection.indices(pagesSpec, pageCount: doc.pageCount, allowAll: true)
 
         // Rotate specified pages
         for index in pageIndices {
-            if let page = doc.page(at: index) {
-                let currentRotation = page.rotation
-                page.rotation = (currentRotation + angle) % 360
+            guard let page = doc.page(at: index) else {
+                throw PDFError.readError("Failed to get page \(index + 1)")
             }
+            page.rotation = (page.rotation + angle) % 360
         }
 
         let outputURL = URL(fileURLWithPath: expandPath(outputPath))
@@ -1828,122 +1801,60 @@ actor PDFMCPServer {
         let path = try getParameter(args: args, key: "path", as: String.self)
         let splitMethod = try getParameter(args: args, key: "split_method", as: String.self)
         let outputDir = try getParameter(args: args, key: "output_directory", as: String.self)
-        let prefix = (try? getOptionalParameter(args: args, key: "prefix", as: String.self)) ?? "split"
+        let prefix = try getOptionalParameter(args: args, key: "prefix", as: String.self) ?? "split"
 
         let url = URL(fileURLWithPath: expandPath(path))
         guard let doc = PDFDocument(url: url) else {
             throw PDFError.invalidPDF(path)
         }
 
+        let plan = try PDFSplitPlan(method: splitMethod, pageCount: doc.pageCount)
         let dirURL = URL(fileURLWithPath: expandPath(outputDir))
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
-        var filesCreated = 0
-
-        if splitMethod == "each" {
-            // One file per page
-            for i in 0..<doc.pageCount {
-                let newDoc = PDFDocument()
-                if let page = doc.page(at: i) {
-                    newDoc.insert(page, at: 0)
+        for (offset, group) in plan.groups.enumerated() {
+            let part = PDFDocument()
+            for index in group {
+                guard let page = doc.page(at: index) else {
+                    throw PDFError.readError("Failed to get page \(index + 1)")
                 }
-                let filename = "\(prefix)_page_\(i + 1).pdf"
-                let fileURL = dirURL.appendingPathComponent(filename)
-                if newDoc.write(to: fileURL) {
-                    filesCreated += 1
-                }
+                part.insert(page, at: part.pageCount)
             }
-        } else if splitMethod.hasPrefix("count:") {
-            // N pages per file
-            let countStr = String(splitMethod.dropFirst(6))
-            guard let pagesPerFile = Int(countStr), pagesPerFile > 0 else {
-                throw PDFError.invalidParameter("split_method", "invalid count value")
+            let filename = "\(prefix)_\(plan.name)_\(offset + 1).pdf"
+            guard part.write(to: dirURL.appendingPathComponent(filename)) else {
+                throw PDFError.writeError("Failed to write \(filename) after \(offset) file(s)")
             }
-
-            var fileIndex = 1
-            var currentDoc = PDFDocument()
-            var pageCount = 0
-
-            for i in 0..<doc.pageCount {
-                if let page = doc.page(at: i) {
-                    currentDoc.insert(page, at: currentDoc.pageCount)
-                    pageCount += 1
-
-                    if pageCount >= pagesPerFile {
-                        let filename = "\(prefix)_part_\(fileIndex).pdf"
-                        let fileURL = dirURL.appendingPathComponent(filename)
-                        if currentDoc.write(to: fileURL) {
-                            filesCreated += 1
-                        }
-                        currentDoc = PDFDocument()
-                        pageCount = 0
-                        fileIndex += 1
-                    }
-                }
-            }
-
-            // Write remaining pages
-            if currentDoc.pageCount > 0 {
-                let filename = "\(prefix)_part_\(fileIndex).pdf"
-                let fileURL = dirURL.appendingPathComponent(filename)
-                if currentDoc.write(to: fileURL) {
-                    filesCreated += 1
-                }
-            }
-        } else if splitMethod.hasPrefix("ranges:") {
-            // Specific ranges like "1-3,4-6,7-10"
-            let rangesStr = String(splitMethod.dropFirst(7))
-            let ranges = rangesStr.components(separatedBy: ",")
-
-            for (index, rangeStr) in ranges.enumerated() {
-                let pageIndices = parsePageSpec(rangeStr, maxPages: doc.pageCount)
-                if pageIndices.isEmpty { continue }
-
-                let newDoc = PDFDocument()
-                for pageIndex in pageIndices.sorted() {
-                    if let page = doc.page(at: pageIndex) {
-                        newDoc.insert(page, at: newDoc.pageCount)
-                    }
-                }
-
-                let filename = "\(prefix)_part_\(index + 1).pdf"
-                let fileURL = dirURL.appendingPathComponent(filename)
-                if newDoc.write(to: fileURL) {
-                    filesCreated += 1
-                }
-            }
-        } else {
-            throw PDFError.invalidParameter("split_method", "must be 'each', 'count:N', or 'ranges:1-3,4-6'")
         }
 
-        return "Split PDF into \(filesCreated) file(s) in \(outputDir)"
+        return "Split PDF into \(plan.groups.count) file(s) in \(outputDir)"
     }
 
     private func pdfAddWatermark(args: [String: Value]) async throws -> String {
         let path = try getParameter(args: args, key: "path", as: String.self)
         let text = try getParameter(args: args, key: "text", as: String.self)
         let outputPath = try getParameter(args: args, key: "output_path", as: String.self)
-        let pagesSpec = (try? getOptionalParameter(args: args, key: "pages", as: String.self)) ?? "all"
-        let opacity = (try? getOptionalParameter(args: args, key: "opacity", as: Double.self)) ?? 0.3
-        let _ = (try? getOptionalParameter(args: args, key: "rotation", as: Int.self)) ?? 45  // Reserved for future use
-        let fontSize = (try? getOptionalParameter(args: args, key: "font_size", as: Int.self)) ?? 48
+        let pagesSpec = try getOptionalParameter(args: args, key: "pages", as: String.self) ?? "all"
+        let opacity = try getOptionalParameter(args: args, key: "opacity", as: Double.self) ?? 0.3
+        let fontSize = try getOptionalParameter(args: args, key: "font_size", as: Int.self) ?? 48
+        guard (0.0...1.0).contains(opacity) else {
+            throw PDFError.invalidParameter("opacity", "must be between 0 and 1")
+        }
+        guard fontSize > 0 else {
+            throw PDFError.invalidParameter("font_size", "must be positive")
+        }
 
         let url = URL(fileURLWithPath: expandPath(path))
         guard let doc = PDFDocument(url: url) else {
             throw PDFError.invalidPDF(path)
         }
 
-        // Parse page specification
-        var pageIndices: Set<Int> = []
-        if pagesSpec.lowercased() == "all" {
-            pageIndices = Set(0..<doc.pageCount)
-        } else {
-            pageIndices = parsePageSpec(pagesSpec, maxPages: doc.pageCount)
-        }
+        let pageIndices = try PageSelection.indices(pagesSpec, pageCount: doc.pageCount, allowAll: true)
 
         // Add watermark to each page
         for index in pageIndices {
-            guard let page = doc.page(at: index) else { continue }
+            guard let page = doc.page(at: index) else {
+                throw PDFError.readError("Failed to get page \(index + 1)")
+            }
             let bounds = page.bounds(for: .mediaBox)
 
             // Create a free text annotation as watermark
@@ -2039,34 +1950,5 @@ actor PDFMCPServer {
         }
 
         return result
-    }
-
-    // MARK: - Helper: Parse Page Specification
-
-    private func parsePageSpec(_ spec: String, maxPages: Int) -> Set<Int> {
-        var pageIndices: Set<Int> = []
-        let parts = spec.components(separatedBy: ",")
-
-        for part in parts {
-            let trimmed = part.trimmingCharacters(in: .whitespaces)
-            if trimmed.contains("-") {
-                let rangeParts = trimmed.components(separatedBy: "-")
-                if rangeParts.count == 2,
-                   let start = Int(rangeParts[0].trimmingCharacters(in: .whitespaces)),
-                   let end = Int(rangeParts[1].trimmingCharacters(in: .whitespaces)) {
-                    for i in start...end {
-                        if i >= 1 && i <= maxPages {
-                            pageIndices.insert(i - 1)
-                        }
-                    }
-                }
-            } else if let pageNum = Int(trimmed) {
-                if pageNum >= 1 && pageNum <= maxPages {
-                    pageIndices.insert(pageNum - 1)
-                }
-            }
-        }
-
-        return pageIndices
     }
 }
