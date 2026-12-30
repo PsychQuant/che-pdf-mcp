@@ -1,12 +1,12 @@
 #if canImport(PDFKit)
 import Foundation
 import PDFKit
-import XCTest
+import Testing
 @testable import ChePDFMCP
 
-final class PDFOutputTests: XCTestCase {
-    @MainActor
-    func testInvalidRangeCreatesNoOutputAndValidSplitPreservesOrder() async throws {
+@MainActor
+struct PDFOutputTests {
+    @Test func testInvalidRangeCreatesNoOutputAndValidSplitPreservesOrder() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -18,31 +18,30 @@ final class PDFOutputTests: XCTestCase {
             page.setBounds(CGRect(x: 0, y: 0, width: CGFloat(width), height: 600), for: .mediaBox)
             pdf.insert(page, at: pdf.pageCount)
         }
-        XCTAssertTrue(pdf.write(to: source))
+        #expect(pdf.write(to: source))
         let server = PDFMCPServer()
         do {
             _ = try await server.executeToolTask(name: "pdf_split", args: [
                 "path": .string(source.path), "output_directory": .string(target.path),
                 "split_method": .string("ranges:1-2,3-2")
             ])
-            XCTFail("Invalid last range was ignored")
+            Issue.record("Invalid last range was ignored")
         } catch PDFError.invalidPageRange { }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        #expect(!FileManager.default.fileExists(atPath: target.path))
 
         _ = try await server.executeToolTask(name: "pdf_split", args: [
             "path": .string(source.path), "output_directory": .string(target.path),
             "split_method": .string("ranges:3,1-2")
         ])
-        let first = try XCTUnwrap(PDFDocument(url: target.appendingPathComponent("split_part_1.pdf")))
-        let second = try XCTUnwrap(PDFDocument(url: target.appendingPathComponent("split_part_2.pdf")))
-        XCTAssertEqual(first.pageCount, 1)
-        XCTAssertEqual(first.page(at: 0)?.bounds(for: .mediaBox).width, 500)
-        XCTAssertEqual(second.pageCount, 2)
-        XCTAssertEqual(second.page(at: 0)?.bounds(for: .mediaBox).width, 300)
+        let first = try #require(PDFDocument(url: target.appendingPathComponent("split_part_1.pdf")))
+        let second = try #require(PDFDocument(url: target.appendingPathComponent("split_part_2.pdf")))
+        #expect(first.pageCount == 1)
+        #expect(first.page(at: 0)?.bounds(for: .mediaBox).width == 500)
+        #expect(second.pageCount == 2)
+        #expect(second.page(at: 0)?.bounds(for: .mediaBox).width == 300)
     }
 
-    @MainActor
-    func testBadParametersFailBeforeOpeningAnyDocument() async throws {
+    @Test func testBadParametersFailBeforeOpeningAnyDocument() async throws {
         let server = PDFMCPServer()
         for angle in [90.5, 1e100] {
             do {
@@ -50,8 +49,8 @@ final class PDFOutputTests: XCTestCase {
                     "path": .string("missing.pdf"), "output_path": .string("unused.pdf"),
                     "pages": .string("all"), "angle": .double(angle)
                 ])
-                XCTFail("Invalid angle was accepted")
-            } catch PDFError.invalidParameter(let key, _) { XCTAssertEqual(key, "angle") }
+                Issue.record("Invalid angle was accepted")
+            } catch PDFError.invalidParameter(let key, _) { #expect(key == "angle") }
         }
         for opacity in [-0.5, 1.1] {
             do {
@@ -59,8 +58,8 @@ final class PDFOutputTests: XCTestCase {
                     "path": .string("missing.pdf"), "output_path": .string("unused.pdf"),
                     "text": .string("Test"), "opacity": .double(opacity)
                 ])
-                XCTFail("Invalid opacity was accepted")
-            } catch PDFError.invalidParameter(let key, _) { XCTAssertEqual(key, "opacity") }
+                Issue.record("Invalid opacity was accepted")
+            } catch PDFError.invalidParameter(let key, _) { #expect(key == "opacity") }
         }
     }
 }
