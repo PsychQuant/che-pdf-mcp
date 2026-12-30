@@ -185,6 +185,8 @@ Search for "machine learning" in ~/Documents/paper.pdf
 Extract pages 1,3,5-10 from ~/Documents/document.pdf to ~/Documents/selected.pdf
 ```
 
+Page numbers start at 1. Extraction, rotation and watermarking process each selected page once, in document order. Only rotation and watermarking accept `all`. For `pdf_split`, `ranges:4-5,1-3` produces two files in the given order. Empty, reversed, malformed or out-of-bounds ranges reject the entire request before writing any output.
+
 ### OCR Scanned Document
 
 ```
